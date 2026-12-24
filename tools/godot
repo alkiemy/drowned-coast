@@ -7,7 +7,7 @@ if ! "$engine" --version 2>/dev/null | grep -q '^4\.8\.'; then
   if [ ! -x "$engine" ]; then
     mkdir -p "$root/.tools"
     zip="$root/.tools/godot.zip"
-    curl --fail --location --retry 3 'https://downloads.godotengine.org/?version=4.8&flavor=stable&slug=linux.x86_64.zip&platform=linux.64' -o "$zip"
+    curl --fail --location --retry 3 'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip' -o "$zip"
     echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $zip" | sha256sum -c -
     unzip -oq "$zip" -d "$root/.tools"
   fi

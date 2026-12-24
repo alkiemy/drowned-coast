@@ -4,6 +4,8 @@ Hold the lighthouse through five waves as the sea retreats. [Game design and mil
 
 ## Godot 4.8
 
+Download the Android APK, Linux game or source from [GitHub Releases](https://github.com/alkiemy/drowned-coast/releases). Android files ending in `-test.apk` use a temporary signing key. See [release instructions](GODOT.md#github-releases) for the automated build and signing options.
+
 Open [godot/project.godot](godot/project.godot) in Godot 4.8 and press F5. On Linux x86-64, you can also run the native game from this directory.
 
 ```sh

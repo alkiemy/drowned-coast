@@ -97,3 +97,29 @@ tools/godot --headless --export-debug Android
 ```
 
 Linux produces `.tools/build/Drowned-Coast.x86_64` with embedded game data. Android produces `.tools/build/Drowned-Coast-Godot.apk` for arm64-v8a and x86_64. The Android package `com.alkiemy.drownedcoast.godot` can be installed alongside the Capacitor package. This debug APK is for testing. A store release requires a release signing key.
+
+## GitHub releases
+
+Run **Actions → Godot release → Run workflow** on the default branch. Leave **Publish** checked to create a release for the version in the project. Uncheck it to build and test without publishing. Workflow artifacts are available for 14 days. Published files stay on [GitHub Releases](https://github.com/alkiemy/drowned-coast/releases).
+
+For a new version, update `config/version` in `godot/project.godot` and `version/name` in `godot/export_presets.cfg`. Increment the Android `version/code`, commit and push. You can also trigger publication by pushing a matching Git tag such as `v0.3.1`. Each version needs a new release tag. A mismatched tag fails before export.
+
+The workflow exports the committed tree with Godot 4.8 stable. It checks the seeded charts and combat simulation, boots the Linux binary, and verifies the Android signature, alignment, architecture and game assets. It publishes both builds, a source ZIP including the Blender library and `SHA256SUMS.txt`. Download all four files into one directory and run `sha256sum -c SHA256SUMS.txt` to check them.
+
+### Android signing
+
+By default each run generates a temporary test certificate and publishes a **prerelease**. These APKs use the optimized Android release template. A different signing certificate prevents Android from updating an existing installation in place. Uninstalling an earlier copy removes its app data.
+
+For consistent signing, configure all three Actions secrets in the repository before publishing a new version. Keep a secure backup of the dedicated signing key. Never commit it.
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | Base64 of the complete Android keystore |
+| `ANDROID_KEY_ALIAS` | Signing key alias |
+| `ANDROID_KEYSTORE_PASSWORD` | Shared keystore and private key password |
+
+With all three secrets the workflow signs the APK with that key and publishes a regular release. An incomplete set of secrets fails the build.
+
+### Local release check
+
+Run `tools/release` on Linux x86-64 with JDK 21 in `JAVA_HOME` and the Android SDK in `ANDROID_HOME`. Install SDK Platform 36, Build Tools 36.0.0, platform-tools and the command-line tools. The script uses **HEAD**, so commit changes first. It downloads checksum-verified Godot templates unless `GODOT_TEMPLATE_ARCHIVE` points to a local 4.8 stable TPZ. Output goes under `.tools/releases/vX.Y.Z/`. The local script never publishes to GitHub.

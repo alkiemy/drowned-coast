@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Export the committed tree only. Never package local settings, caches, or keys.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+version=$(git show HEAD:godot/project.godot | sed -n 's/^config\/version="\(.*\)"$/\1/p')
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo 'Expected a numeric x.y.z in godot/project.godot' >&2
+  exit 1
+fi
+if [[ -n ${1:-} && $1 != "v$version" ]]; then
+  echo "Tag $1 does not match the project version v$version" >&2
+  exit 1
+fi
+
+: "${JAVA_HOME:?Set JAVA_HOME to JDK 21}"
+: "${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK with build-tools 36.0.0}"
+bt=$ANDROID_HOME/build-tools/36.0.0
+for file in "$JAVA_HOME/bin/keytool" "$bt/apksigner" "$bt/aapt" "$bt/zipalign" "$ANDROID_HOME/platform-tools/adb"; do
+  [[ -x "$file" ]] || { echo "Missing $file" >&2; exit 1; }
+done
+export PATH="$JAVA_HOME/bin:$PATH"
+mkdir -p .tools
+stage=$(mktemp -d "$root/.tools/release.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+out=$stage/files
+mkdir "$out"
+name="Drowned-Coast-$version"
+source_zip="$out/$name-source.zip"
+git archive --format=zip --prefix="$name/" -o "$source_zip" HEAD
+unzip -q "$source_zip" -d "$stage"
+cd "$stage/$name"
+grep -Fxq "version/name=\"$version\"" godot/export_presets.cfg || {
+  echo 'Update version/name in godot/export_presets.cfg to match project.godot' >&2
+  exit 1
+}
+
+export XDG_CONFIG_HOME="$stage/config" XDG_DATA_HOME="$stage/data" XDG_CACHE_HOME="$stage/cache"
+templates="$XDG_DATA_HOME/godot/export_templates/4.8.stable"
+archive=${GODOT_TEMPLATE_ARCHIVE:-"$stage/templates.tpz"}
+if [[ -z ${GODOT_TEMPLATE_ARCHIVE:-} ]]; then
+  curl -fLsS --retry 3 -o "$archive" \
+    https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+fi
+echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  $archive" | sha256sum -c -
+mkdir -p "$templates" "$XDG_CONFIG_HOME/godot"
+unzip -qj "$archive" templates/android_release.apk templates/linux_release.x86_64 -d "$templates"
+cat > "$XDG_CONFIG_HOME/godot/editor_settings-4.8.tres" <<EOF
+[gd_resource type="EditorSettings" format=3]
+
+[resource]
+export/android/java_sdk_path = "$JAVA_HOME"
+export/android/android_sdk_path = "$ANDROID_HOME"
+EOF
+
+# Some GDScript errors only appear in the log, even with a zero exit code.
+run_godot() {
+  local log="$stage/$1.log"
+  shift
+  if ! timeout 300 tools/godot --headless "$@" > "$log" 2>&1 || grep -qE 'SCRIPT ERROR:|^ERROR:' "$log"; then
+    tail -100 "$log" >&2
+    return 1
+  fi
+  tail -3 "$log"
+}
+run_godot import --import
+run_godot charts -s tests/chart_check.gd
+grep -Fxq 'Chart failures: 0' "$stage/charts.log"
+run_godot simulation -s tests/simulation.gd
+grep -Fxq 'Failures: 0' "$stage/simulation.log"
+linux="$stage/$name-linux.x86_64"
+run_godot linux --export-release Linux "$linux"
+timeout 60 "$linux" --headless --quit-after 5 >"$stage/boot.log" 2>&1
+cat "$stage/boot.log"
+grep -q 'Coast library: [1-9]' "$stage/boot.log"
+if grep -qE 'SCRIPT ERROR:|^ERROR:' "$stage/boot.log"; then exit 1; fi
+zip -qj "$out/$name-linux-x86_64.zip" "$linux"
+
+# A throwaway certificate makes test builds installable without repository secrets.
+# For upgradeable builds, supply a dedicated persistent keystore and credentials.
+export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$stage/signing.keystore"
+if [[ -n ${ANDROID_KEYSTORE_BASE64:-}${ANDROID_KEY_ALIAS:-}${ANDROID_KEYSTORE_PASSWORD:-} ]]; then
+  : "${ANDROID_KEYSTORE_BASE64:?Missing signing keystore}"
+  export GODOT_ANDROID_KEYSTORE_RELEASE_USER="${ANDROID_KEY_ALIAS:?Missing signing alias}"
+  export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="${ANDROID_KEYSTORE_PASSWORD:?Missing signing password}"
+  (umask 077; printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH")
+  apk="$out/$name-android.apk"
+else
+  export GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey
+  export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android
+  keytool -genkeypair -keystore "$GODOT_ANDROID_KEYSTORE_RELEASE_PATH" \
+    -alias androiddebugkey -storepass android -keypass android -keyalg RSA -keysize 2048 \
+    -validity 10000 -dname "CN=Drowned Coast Test, O=Android, C=US" -noprompt
+  apk="$out/$name-android-test.apk"
+fi
+run_godot android --export-release Android "$apk"
+"$bt/apksigner" verify --verbose "$apk"
+"$bt/zipalign" -c -P 16 4 "$apk"
+"$bt/aapt" dump badging "$apk" > "$stage/package.txt"
+grep -F "package: name='com.alkiemy.drownedcoast.godot'" "$stage/package.txt" | grep -F "versionName='$version'"
+grep '^native-code:' "$stage/package.txt" | grep -F arm64-v8a | grep -F x86_64
+unzip -Z1 "$apk" > "$stage/assets.txt"
+grep -Fxq 'assets/project.binary' "$stage/assets.txt"
+grep -q 'imported/Coast.glb-.*\.scn$' "$stage/assets.txt"
+
+cd "$out"
+for file in *.zip *.apk; do unzip -tq "$file"; done
+sha256sum *.apk *.zip > SHA256SUMS.txt
+sha256sum --check SHA256SUMS.txt
+# The manifest selects exactly the current build, even after a local rebuild.
+dest="$root/.tools/releases/v$version"
+mkdir -p "$dest"
+cp -- *.apk *.zip SHA256SUMS.txt "$dest/"
+echo "Built v$version in $dest"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+  echo "tag=v$version" >> "$GITHUB_OUTPUT"
+  echo "apk=$(basename "$apk")" >> "$GITHUB_OUTPUT"
+fi
