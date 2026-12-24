@@ -2,11 +2,11 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { pi } from './island.ts'
 
-const wood = 0x965431,
-  brass = 0xf2ac48,
-  iron = 0x243345,
+export const wood = 0x945034,
+  brass = 0xffb747,
+  iron = 0x1a3041,
   steel = 0x506079,
-  red = 0xcc3927,
+  red = 0xdf3924,
   cream = 0xffefca,
   rock = 0x62637a
 export const flat = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: T.DoubleSide })
@@ -88,7 +88,24 @@ export function bake(root: T.Group) {
     g.applyMatrix4(obj.matrixWorld)
     g.deleteAttribute('uv')
     const colors = new Float32Array(g.attributes.position.count * 3)
-    for (let i = 0; i < colors.length; i += 3) obj.material.color.toArray(colors, i)
+    // Paint a cooler, darker foot on each carved piece. The gradient lives in
+    // the merged vertex buffer so a whole miniature still uses one material.
+    const p = g.attributes.position
+    const cap = obj.userData.cap as T.Color | undefined
+    let low = Infinity,
+      high = -Infinity
+    for (let j = 0; j < p.count; j++) {
+      low = Math.min(low, p.getY(j))
+      high = Math.max(high, p.getY(j))
+    }
+    const height = Math.max(0.12, high - low)
+    for (let j = 0; j < p.count; j++) {
+      const { r, g: green, b } = cap && g.attributes.normal.getY(j) > 0.54 ? cap : obj.material.color
+      const shade = (high - p.getY(j)) / height
+      colors[3 * j] = r * (1 - 0.33 * shade)
+      colors[3 * j + 1] = green * (1 - 0.26 * shade)
+      colors[3 * j + 2] = b * (1 - 0.13 * shade)
+    }
     g.setAttribute('color', new T.BufferAttribute(colors, 3))
     geos.push(g)
   })
@@ -96,153 +113,109 @@ export function bake(root: T.Group) {
   mesh.castShadow = mesh.receiveShadow = true
   return mesh
 }
-export function pine(p: T.Group, x: number, y: number, z: number, h: number, seed: number) {
+// Revolved profiles let the lantern, gun barrels and brass fittings have
+// flared rims and bevels without stacks of overlapping caps.
+export function turn(p: T.Object3D, color: number, profile: [number, number][], sides = 16) {
+  return part(
+    p,
+    new T.LatheGeometry(
+      profile.map(([r, h]) => new T.Vector2(r, h)),
+      sides,
+    ),
+    color,
+    0,
+    0,
+    0,
+  )
+}
+export function ring(
+  p: T.Object3D,
+  color: number,
+  x: number,
+  y: number,
+  z: number,
+  r: number,
+  thickness: number,
+  segments = 16,
+) {
+  const m = part(p, new T.TorusGeometry(r, thickness, 5, segments), color, x, y, z)
+  m.rotation.x = pi / 2
+  return m
+}
+export function lifebelt(p: T.Object3D, x: number, y: number, z: number, r: number) {
+  const belt = group(p, x, y, z)
+  ring(belt, red, 0, 0, 0, r, 0.29 * r).rotation.x = 0
+  for (let i = 0; i < 4; i++) {
+    const band = group(belt)
+    band.rotation.z = pi * (0.25 + i * 0.5)
+    box(band, cream, 0, r, 0, 0.49 * r, 0.61 * r, 0.61 * r)
+  }
+  return belt
+}
+export function pine(p: T.Group, x: number, y: number, z: number, h: number, seed: number, biome: number) {
   const g = group(p, x, y, z)
   g.rotation.z = Math.sin(seed) * 0.09
   cyl(g, 0x653d31, 0, h * 0.2, 0, h * 0.031, h * 0.056, h * 0.48, 6)
-  const palette = [
-    [0x10514a, 0x12705b, 0x2a8b61],
-    [0x16454a, 0x155349, 0x177859],
-    [0x1b624b, 0x268156, 0x4c9956],
-  ][seed % 3]
-  for (let i = 0; i < 3; i++) {
-    cyl(
+  const palette =
+    biome === 1
+      ? [
+          [0x9a3220, 0xd64520, 0xfe8e21],
+          [0xa95316, 0xe68e15, 0xffc335],
+          [0x5d311e, 0xb23720, 0xed4922],
+        ][seed % 3]
+      : biome === 2
+        ? [0x16515b, 0x3f8c96, 0xf1ffff]
+        : [
+            [0x10514a, 0x12705b, 0x2a8b61],
+            [0x16454a, 0x155349, 0x177859],
+            [0x1b624b, 0x268156, 0x4c9956],
+          ][seed % 3]
+  // Alternating long and short boughs give each tier a broken hem.
+  for (let i = 0; i < 4; i++) {
+    const crown = i === 3
+    const radius = h * (0.289 - i * 0.043)
+    const tier = cyl(
       g,
-      palette[i],
+      palette[Math.min(i, 2)],
       0,
-      h * (0.41 + i * 0.205),
+      h * (0.352 + i * 0.161),
       0,
-      0.001,
-      h * (0.268 - i * 0.052),
-      h * (0.51 - i * 0.04),
-      7,
-    ).rotation.y = i * 0.65 + seed
+      0,
+      radius,
+      h * (0.475 - i * 0.026),
+      14,
+    )
+    tier.rotation.y = seed + i * 0.74
+    const v = tier.geometry.attributes.position
+    for (let k = 0; k < v.count; k++) {
+      const a = Math.atan2(v.getX(k), v.getZ(k))
+      if (v.getY(k) > 0) {
+        v.setX(k, crown ? 0.031 * h : 0)
+      } else if (Math.hypot(v.getX(k), v.getZ(k)) > 0) {
+        const lobe = Math.cos(a * 7) > 0
+        const reach = (lobe ? 1 : 0.726) + 0.065 * Math.sin(3 * a + seed)
+        v.setXYZ(k, v.getX(k) * reach, v.getY(k) + (lobe ? 0.014 : 0.117) * h, v.getZ(k) * reach)
+      }
+    }
   }
-}
-export const lampY = 4.12
-export function lighthouse() {
-  const g = new T.Group()
-  cyl(g, rock, 0, 0.14, 0, 0.91, 1.03, 0.28, 16)
-  cyl(g, iron, 0, 0.29, 0, 0.86, 0.9, 0.1, 16)
-  for (let i = 0; i < 5; i++)
-    cyl(g, i % 2 ? red : cream, 0, 0.64 + i * 0.6, 0, 0.79 - (i + 1) * 0.058, 0.79 - i * 0.058, 0.601, 24)
-  cyl(g, cream, 0, 3.37, 0, 0.77, 0.5, 0.18, 20)
-  cyl(g, iron, 0, 3.52, 0, 0.87, 0.82, 0.14, 20)
-  cyl(g, brass, 0, 3.61, 0, 0.86, 0.86, 0.046, 20)
-  cyl(g, iron, 0, 3.71, 0, 0.5, 0.56, 0.18, 16)
-  cyl(g, 0xffcb58, 0, lampY, 0, 0.42, 0.42, 0.73)
-  for (let i = 0; i < 16; i++) {
-    const a = (i * pi) / 8,
-      b = ((i + 1) * pi) / 8
-    const x = Math.cos(a),
-      z = Math.sin(a)
-    cyl(g, iron, x * 0.798, 3.8, z * 0.798, 0.021, 0.027, 0.42, 5)
-    post(g, iron, [0.8 * x, 4, z * 0.8], [0.8 * Math.cos(b), 4, 0.8 * Math.sin(b)], 0.031)
-    if (i % 2 === 0) cyl(g, iron, x * 0.445, 4.1, z * 0.445, 0.035, 0.035, 0.76, 6)
-  }
-  cyl(g, iron, 0, 4.5, 0, 0.61, 0.61, 0.105, 16)
-  cyl(g, red, 0, 4.74, 0, 0.085, 0.65, 0.43, 16)
-  cyl(g, iron, 0, 5.1, 0, 0.023, 0.045, 0.41, 8)
-  stone(g, brass, 0, 4.97, 0, 0.116, 0.116, 0.116)
-  for (let i = 0; i < 3; i++) {
-    const groupW = group(g)
-    groupW.rotation.y = [1.09, -0.45, 0.67][i]
-    const y = 1.21 + i * 0.79,
-      r = 0.728 - i * 0.078
-    box(groupW, iron, 0, y, r, 0.18, 0.34, 0.072)
-    box(groupW, 0xffac38, 0, y, r + 0.043, 0.096, 0.23, 0.01)
-    box(groupW, rock, 0, y - 0.163, r + 0.028, 0.255, 0.045, 0.115)
-  }
-  const door = group(g)
-  door.rotation.y = 0.08
-  box(door, iron, 0, 0.51, 0.77, 0.42, 0.77, 0.12)
-  box(door, wood, 0, 0.5, 0.84, 0.32, 0.66, 0.045)
-  box(door, brass, 0, 0.66, 0.865, 0.19, 0.17, 0.02)
-  for (let i = 0; i < 3; i++) box(door, rock, 0, 0.055 + i * 0.1, 1.19 - i * 0.14, 0.62, 0.11, 0.18)
-  const house = group(g, -1.43, 0.04, 0.11)
-  house.rotation.y = -0.37
-  box(house, cream, 0, 0.46, 0, 1.64, 0.91, 1.08)
-  box(house, rock, 0, 0.08, 0, 1.73, 0.19, 1.16)
-  for (const s of [-1, 1]) {
-    box(house, 0xad3524, 0, 1.13, s * 0.345, 1.98, 0.14, 0.88).rotation.x = s * 0.62
-    box(house, 0x743627, 0, 0.89, s * 0.703, 2, 0.13, 0.105)
-    for (let i = -3; i <= 3; i++)
-      box(house, red, i * 0.275, 1.19, s * 0.386, 0.042, 0.047, 0.91).rotation.x = s * 0.62
-    box(house, iron, 0.44 * s, 0.51, 0.55, 0.34, 0.45, 0.05)
-    box(house, 0xffb641, 0.44 * s, 0.5, 0.59, 0.248, 0.32, 0.029)
-    box(house, wood, 0.44 * s, 0.5, 0.619, 0.03, 0.34, 0.028)
-  }
-  box(house, 0x753e35, -0.56, 1.47, -0.2, 0.23, 0.7, 0.22)
-  box(house, 0x422f34, -0.56, 1.85, -0.2, 0.31, 0.11, 0.29)
-  box(house, wood, 0, 0.43, 0.57, 0.32, 0.69, 0.09)
-  return bake(g)
 }
 
-export function pad(high: boolean) {
-  const g = new T.Group()
-  cyl(g, 0x424258, 0, -0.38, 0, 0.867, 0.97, 0.91, 10)
-  cyl(g, 0x9e8971, 0, 0.087, 0, 0.85, 0.885, 0.14, 10)
-  cyl(g, 0x4b5057, 0, 0.167, 0, 0.762, 0.762, 0.035, 20)
-  for (let i = 0; i < 10; i++) {
-    const a = (i * pi) / 5
-    const s = group(g)
-    s.rotation.y = a
-    box(s, i % 2 === 0 ? 0xffdc95 : 0xd9c39d, 0, 0.205, 0.717, 0.426, 0.115, 0.151)
-    if (i % 5 === 0) box(s, high ? brass : 0x948770, 0, 0.12, 0.859, 0.18, 0.17, 0.038)
+// Wings hinge at the shoulder. Dark primaries stay visible against foam.
+export function gull() {
+  const bird = new T.Group()
+  for (const d of [-1, 1]) {
+    const wing = new T.Group()
+    stone(wing, cream, d * 0.139, 0, 0, 0.178, 0.028, 0.085).rotation.set(0, -d * 0.18, d * 0.16)
+    stone(wing, cream, d * 0.285, -0.004, -0.005, 0.15, 0.023, 0.06).rotation.set(0, d * 0.43, -d * 0.26)
+    stone(wing, iron, d * 0.391, -0.037, -0.059, 0.091, 0.017, 0.039).rotation.set(0, d * 0.58, -d * 0.27)
+    bird.add(bake(wing))
   }
-  cyl(g, high ? brass : 0xba925c, 0, 0.203, 0, 0.57, 0.57, 0.04, 20)
-  cyl(g, 0x44423d, 0, 0.234, 0, 0.53, 0.53, 0.04, 20)
-  return bake(g)
-}
-export function towerModel(kind: number, rank: number) {
-  const g = new T.Group()
-  cyl(g, wood, 0, 0.17, 0, 0.45, 0.55, 0.34, 8)
-  cyl(g, iron, 0, 0.34, 0, 0.47, 0.51, 0.11)
-  for (let i = 0; i < rank; i++)
-    cyl(g, brass, 0, 0.075 + i * 0.085, 0, 0.55 - i * 0.024, 0.558 - i * 0.024, 0.04, 8)
-  if (kind === 0) {
-    for (const s of [-1, 1]) {
-      box(g, wood, 0.295 * s, 0.56, 0, 0.129, 0.465, 0.67)
-      post(g, brass, [s * 0.3, 0.66, 0], [s * 0.398, 0.66, 0], 0.104)
-    }
-    const barrel = group(g, 0, 0.717, 0.11)
-    barrel.rotation.x = pi * 0.39
-    cyl(barrel, iron, 0, 0.11, 0, 0.201, 0.297, 1.06)
-    for (const y of [-0.29, 0.11, 0.61]) cyl(barrel, brass, 0, y, 0, 0.29 - y * 0.09, 0.29 - y * 0.09, 0.084)
-    cyl(barrel, 0x0a0e19, 0, 0.66, 0, 0.152, 0.152, 0.029)
-  } else if (kind === 1) {
-    cyl(g, wood, 0, 0.593, 0, 0.13, 0.26, 0.4)
-    post(g, iron, [0, 0.75, -0.51], [0, 0.88, 0.79], 0.093)
-    cyl(g, 0xc6f8ee, 0, 0.91, 0.81, 0.005, 0.179, 0.47, 4).rotation.x = 1.46
-    for (const s of [-1, 1]) {
-      post(g, brass, [0, 0.75, 0.26], [s * 0.65, 0.77, 0], 0.066)
-      post(g, cream, [s * 0.65, 0.77, 0], [0, 0.75, -0.473], 0.015)
-    }
-  } else {
-    cyl(g, steel, 0, 0.66, 0, 0.16, 0.297, 0.57, 7)
-    for (const y of [0.48, 0.64, 0.8, 0.96]) cyl(g, brass, 0, y, 0, 0.321, 0.321, 0.06)
-    part(g, new T.OctahedronGeometry(0.316), 0x58ebff, 0, 1.32, 0).scale.y = 1.53
-    for (const s of [-1, 1]) post(g, brass, [s * 0.2, 0.94, 0], [s * 0.387, 1.35, 0], 0.042)
-  }
-  return bake(g)
-}
-export function enemyModel(kind: number) {
-  const g = new T.Group()
-  const large = kind >= 2
-  cyl(g, [0x443758, 0x8b2d4e, iron, 0x622041][kind], 0, 0.243, 0, 0.196, 0.24, 0.45, 7)
-  stone(g, large ? steel : 0x4e6579, 0, 0.51, 0, 0.247, 0.245, 0.23)
-  box(g, iron, 0, 0.507, 0.157, 0.353, 0.14, 0.116)
-  for (const s of [-1, 1]) {
-    box(g, 0xff6323, 0.082 * s, 0.516, 0.221, 0.062, 0.08, 0.03)
-    stone(g, large ? steel : 0x5c4560, s * 0.224, 0.322, 0, 0.12, 0.16, 0.16)
-  }
-  if (large) cyl(g, brass, 0, 0.591, 0, 0.26, 0.265, 0.047)
-  if (kind === 3) {
-    box(g, iron, 0, 0.71, 0, 0.77, 0.113, 0.283)
-    box(g, iron, 0, 0.79, 0, 0.485, 0.129, 0.279)
-    box(g, brass, 0, 0.794, 0.16, 0.118, 0.11, 0.03)
-    post(g, brass, [0.28, 0.13, 0], [0.36, 0.85, 0], 0.039)
-  }
-  g.scale.setScalar([1, 0.83, 1.25, 2][kind])
-  return bake(g)
+  const body = new T.Group()
+  stone(body, 0xf5f0e0, 0, 0, 0, 0.053, 0.048, 0.151)
+  stone(body, cream, 0, 0.031, 0.113, 0.046, 0.048, 0.053)
+  post(body, brass, [0, 0.025, 0.135], [0, 0.018, 0.208], 0.019, 4)
+  stone(body, 0xe1e8f1, 0, 0, -0.156, 0.073, 0.017, 0.095)
+  bird.add(bake(body))
+  bird.traverse((m) => (m.castShadow = false))
+  return bird
 }

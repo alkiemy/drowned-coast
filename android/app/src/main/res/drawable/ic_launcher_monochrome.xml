@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="23" android:translateY="23" android:scaleX="0.62" android:scaleY="0.62">
+        <!-- Beam, lantern and striped tower -->
+        <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+            android:pathData="M38,30 L5,22 V40 L38,34 Z M62,30 L95,22 V40 L62,34 Z
+                M48,8 H52 V15 L64,25 H36 L48,15 Z
+                M41,28 H59 V37 H65 L59,43 H41 L35,37 H41 Z M47,30 H53 V36 H47 Z
+                M43,46 H58 L40,56 Z M40,61 L60,50 L62,59 L37,72 Z M47,72 L63,64 L64,68 Z" />
+        <!-- Breaking wave and wake -->
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M7,74 Q15,74 20,64 Q25,56 36,59 Q26,66 33,74 Q43,83 56,73 Q76,53 92,62
+                Q78,61 78,70 Q81,75 88,70 Q83,81 73,76 Q70,73 73,68 Q60,76 70,80 Q81,84 93,76
+                Q78,93 59,85 Q49,81 39,85 Q17,92 7,74 Z M23,91 Q32,92 42,88 Q49,85 58,89 Q67,92 79,90
+                Q67,98 54,93 Q48,91 42,94 Q30,97 23,91 Z" />
+    </group>
+</vector>

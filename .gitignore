@@ -1,3 +1,21 @@
 node_modules/
 dist/
 *.log
+.tools/
+godot/.godot/
+*.blend[0-9]*
+tools/blender/__pycache__/
+# Godot exports and local signing material
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+.env
+.env.*
+godot/export_credentials.cfg
+godot/android/build/

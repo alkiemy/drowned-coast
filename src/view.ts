@@ -1,9 +1,14 @@
+import { enemyModel, crewScale } from './crew.ts'
 import * as T from 'three'
-import { beacon, ground, levels, pi, roads, seas, sites, type Point } from './island.ts'
+import { beacon, clamp, levels, pi, seas, type Island, type Point, type Site } from './island.ts'
 import { type Enemy, Game, type Shot, type Tower } from './game.ts'
+import { Attacks } from './attacks.ts'
 import { makeIsland } from './land.ts'
+import { landmark } from './landmarks.ts'
 import { makeSea } from './sea.ts'
-import { box, enemyModel, group, lampY, lighthouse, pad, part, plain, towerModel } from './models.ts'
+import { lampY, lighthouse, keeperLife } from './beacon.ts'
+import { pad, towerModel } from './towers.ts'
+import { box, group, part, plain, gull } from './models.ts'
 
 function haloTexture() {
   const canvas = document.createElement('canvas')
@@ -62,12 +67,19 @@ function shaft() {
   ray.add(sheet)
   return ray
 }
-const siteHeight = (i: number) => levels[sites[i].level] + (sites[i].high ? 0.27 : 0)
+const siteHeight = (s: Site) => levels[s.level] + (s.high ? 0.27 : 0)
 const v = (p: Point, h: number) => new T.Vector3(p.x, h, p.z)
-const pointAt = (p: Point, offset = 0) => v(p, ground(p.x, p.z) + offset)
 const yLamp = levels[0] + lampY
 const screenVec = new T.Vector3()
 const danger = plain(0xfe5746)
+const chilled = plain(0x38cedf)
+const barBack = plain(0x142338)
+const barShape = new T.BoxGeometry(1, 1, 1)
+const shadow = new T.Mesh(
+  new T.PlaneGeometry(1.43, 1.07),
+  new T.MeshBasicMaterial({ color: 0x221930, transparent: true, map: halo, depthWrite: false }),
+)
+shadow.rotation.x = -pi / 2
 const modelCache = new Map<string, T.Mesh>()
 function instance(key: string, make: () => T.Mesh) {
   if (!modelCache.has(key)) modelCache.set(key, make())
@@ -82,14 +94,17 @@ export class View {
   camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 130)
   boat: T.Mesh
   sea: ReturnType<typeof makeSea>
+  animateLight: ReturnType<typeof keeperLife>
   pads: T.Mesh[] = []
+  finds: T.Group[] = []
   beams = [shaft(), shaft()]
   units = new Map<Enemy, T.Group>()
   batteries = new Map<Tower, T.Group>()
-  effects: { root: T.Group; life: number; duration: number }[] = []
+  attacks = new Attacks()
   markers: T.Group[] = []
   gulls: T.Group[] = []
   ring = new T.Group()
+  preview = new T.Group()
   padScreen: { x: number; y: number }[] = []
   heading = 0
   zoom = 1
@@ -98,7 +113,11 @@ export class View {
   time = 0
   width = 0
   height = 0
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    readonly island: Island,
+  ) {
+    const { sites, roads, ground } = island
     this.renderer = new T.WebGLRenderer({
       canvas,
       antialias: true,
@@ -128,25 +147,49 @@ export class View {
     sun.shadow.bias = -0.0003
     sun.shadow.normalBias = 0.022
     scene.add(sun)
-    const { reefs, boat } = makeIsland(this.scenery)
-    this.sea = makeSea(reefs)
+    const { reefs, boat } = makeIsland(this.scenery, island)
+    this.sea = makeSea(reefs, ground)
     this.boat = boat
-    this.scenery.add(boat)
+    boat.castShadow = false
+    scene.add(boat)
     this.scenery.add(this.sea)
     const light = lighthouse()
     light.position.copy(v(beacon, levels[0]))
     this.scenery.add(light)
-    glow(scene, 0xffa120, 4.2, beacon.x, yLamp, beacon.z + 0.36)
-    glow(scene, 0xffe77c, 1.87, beacon.x, yLamp, beacon.z + 0.47)
+    this.animateLight = keeperLife(scene, light.position)
+    glow(scene, 0xff9416, 3.75, beacon.x, yLamp, beacon.z + 0.36)
+    glow(scene, 0xffea89, 1.55, beacon.x, yLamp, beacon.z + 0.47)
     for (const p of this.beams) {
       p.position.copy(v(beacon, yLamp))
       scene.add(p)
     }
-    for (const [i, s] of sites.entries()) {
+    for (const s of sites) {
       const m = instance('pad' + s.high, () => pad(s.high))
-      m.position.copy(v(s, siteHeight(i)))
+      m.position.copy(v(s, siteHeight(s)))
       this.scenery.add(m)
       this.pads.push(m)
+    }
+    for (const d of island.discoveries) {
+      const model = group(this.scenery, d.x, levels[d.level], d.z)
+      model.add(landmark(d.kind))
+      const color = d.kind === 'shrine' ? 0x25ffeb : 0xffb535
+      const x = d.kind === 'wreck' ? -0.8 : 0
+      glow(model, color, 2, x, d.kind === 'shrine' ? 1.38 : 1.02, 0.48)
+      const sparks = group(model)
+      const dust = plain(0xffe590)
+      for (let i = 0; i < 19; i++) {
+        const a = i * 2.4
+        const f = part(
+          sparks,
+          new T.OctahedronGeometry(0.021 + (i % 4) * 0.007),
+          dust,
+          Math.sin(a) * 1.51,
+          0.42 + ((i * 11) % 19) * 0.096,
+          Math.cos(a) * 0.84,
+        )
+        f.scale.y = 1.78
+      }
+      this.finds.push(model)
     }
     const border = new T.MeshBasicMaterial({
       color: 0xffe4a2,
@@ -160,14 +203,19 @@ export class View {
     part(this.ring, new T.RingGeometry(0.99, 1, 80), border, 0, 0, 0).rotation.x = -pi / 2
     part(this.ring, new T.CircleGeometry(1, 80), fill, 0, 0, 0).rotation.x = -pi / 2
     this.ring.children.forEach((c) => (c.renderOrder = 5))
-    scene.add(this.ring)
+    scene.add(this.ring, this.preview)
+    for (let i = 0; i < 3; i++) {
+      const model = instance('tower' + i + ':1', () => towerModel(i, 1))
+      model.traverse((m) => (m.castShadow = false))
+      this.preview.add(model)
+    }
     const arrow = plain(0xfff0b6)
     for (const r of roads) {
       const path = group(scene)
       for (let d = 2.1; d < r.points.at(-1)!.d; d += 0.82) {
         const p = r.at(d),
           next = r.at(d - 0.19),
-          pos = pointAt(p, 0.114)
+          pos = this.pointAt(p, 0.114)
         const g = group(path, pos.x, pos.y, pos.z)
         g.userData.d = d
         g.rotation.y = Math.atan2(next.x - p.x, next.z - p.z)
@@ -175,14 +223,10 @@ export class View {
       }
       this.markers.push(path)
     }
-    const wing = plain(0xfff8de)
+    const seabird = gull()
     for (let i = 0; i < 6; i++) {
-      const bird = group(scene)
-      for (const side of [-1, 1]) {
-        const half = group(bird)
-        box(half, wing, side * 0.122, 0, 0, 0.26, 0.03, 0.066)
-        box(half, wing, side * 0.312, -0.034, 0.031, 0.172, 0.022, 0.048).rotation.z = -side * 0.42
-      }
+      const bird = seabird.clone()
+      scene.add(bird)
       this.gulls.push(bird)
     }
     this.renderer.shadowMap.needsUpdate = true
@@ -195,6 +239,7 @@ export class View {
       Math.min(window.devicePixelRatio, 1.7, (this.backdrop ? 1470 : 2200) / this.width),
     )
     this.renderer.setSize(this.width, this.height, false)
+    this.attacks.resize(this.width, this.height, this.renderer.getPixelRatio())
   }
   reset() {
     this.heading = 0
@@ -205,8 +250,11 @@ export class View {
     const { x, y } = screenVec.copy(point).project(this.camera)
     return { x: (x * 0.5 + 0.5) * this.width, y: (0.5 - y * 0.5) * this.height }
   }
+  pointAt(p: Point, offset: number) {
+    return v(p, this.island.ground(p.x, p.z) + offset)
+  }
   landing(lane: number, level: number) {
-    const p = roads[lane].ends[level]
+    const p = this.island.roads[lane].ends[level]
     return this.project(v(p, seas[level] + 0.38))
   }
   atScreen(x: number, y: number) {
@@ -220,14 +268,18 @@ export class View {
     this.pan.addScaledVector(delta, 1 / this.scale).clampLength(0, 11)
   }
   frame(g: Game) {
+    const { sites } = this.island
     const t = g.phase === 'tide' ? g.tide : 1
     const k = g.level - 1 + t * t * (3 - 2 * t)
     const mobile = this.width < 700 && this.height > this.width
-    const h =
-      Math.max(
-        (13.55 + 2.88 * k) * (this.height < 580 ? 1.15 : 1),
-        ((17.5 + 4.28 * k) * this.height) / this.width,
-      ) / this.zoom
+    const find = g.phase === 'discovery' ? g.discovery : undefined
+    const portrait = this.width <= 720 && this.height > this.width
+    const h = find
+      ? Math.max(5.48, ((portrait ? 4.35 : 8.25) * this.height) / this.width)
+      : Math.max(
+          (13.55 + 2.88 * k) * (this.height < 580 ? 1.15 : 1),
+          ((17.5 + 4.28 * k) * this.height) / this.width,
+        ) / this.zoom
     const w = (h * this.width) / this.height,
       c = this.camera
     this.scale = this.height / h
@@ -237,7 +289,12 @@ export class View {
     c.bottom = -h / 2
     c.updateProjectionMatrix()
     const target = new T.Vector3(0, 1.24 - 0.55 * k - (mobile ? 0.045 * h : 0), 0.24 + k * 0.32).add(this.pan)
-    const pitch = 0.664
+    const pitch = find ? 0.42 : 0.664
+    if (find) {
+      const x = portrait ? 0 : w * 0.224
+      const y = portrait ? (h * 0.291) / Math.cos(pitch) : 0
+      target.set(find.x + x, levels[find.level] + 1.05 - y, find.z)
+    }
     c.position
       .set(
         Math.sin(this.heading) * Math.cos(pitch),
@@ -250,13 +307,23 @@ export class View {
     c.updateMatrixWorld()
     this.sea.position.y = T.MathUtils.lerp(seas[Math.max(0, g.level - 1)], seas[g.level], t * t * (3 - 2 * t))
     this.sea.material.uniforms.time.value = this.time
-    this.boat.position.set(3.55, Math.max(-1.27, this.sea.position.y + 0.022), 6.57)
+    const floating = clamp((this.sea.position.y + 1.27) * 4)
+    const bob = Math.sin(this.time * 1.92) * floating
+    this.boat.position.set(3.55, Math.max(-1.27, this.sea.position.y + 0.013 + bob * 0.027), 6.57)
+    this.boat.rotation.set(0.062 * bob, 0, 0.032 * floating * Math.sin(this.time * 1.33))
     this.padScreen = this.pads.map((m) => this.project(m.position.clone().add(new T.Vector3(0, 0.31, 0))))
     for (let i = 0; i < sites.length; i++) {
       const visible = levels[sites[i].level] > this.sea.position.y
       if (this.pads[i].visible !== visible) this.renderer.shadowMap.needsUpdate = true
       this.pads[i].visible = visible
     }
+    this.finds.forEach((model, i) => {
+      const d = this.island.discoveries[i]
+      const visible = levels[d.level] > this.sea.position.y
+      if (model.visible !== visible) this.renderer.shadowMap.needsUpdate = true
+      model.visible = visible
+      model.children[1].visible = model.children[2].visible = g.discoveries[d.kind] === undefined
+    })
     const beams = g.beams
     this.beams.forEach((m, i) => {
       m.visible = i < beams.length
@@ -269,6 +336,7 @@ export class View {
     })
   }
   updateUnits(g: Game) {
+    const { sites } = this.island
     for (const [t, obj] of this.batteries)
       if (!g.towers.includes(t) || obj.userData.rank !== t.rank || obj.userData.site !== t.site) {
         this.scene.remove(obj)
@@ -281,24 +349,29 @@ export class View {
       if (!obj) {
         obj = group(this.scene)
         obj.userData = { rank: t.rank, site: t.site }
-        obj.position.copy(v(sites[t.site], siteHeight(t.site) + 0.255))
-        obj.add(instance('tower' + t.kind + ':' + t.rank, () => towerModel(t.kind, t.rank)))
+        obj.position.copy(v(sites[t.site], siteHeight(sites[t.site]) + 0.255))
+        obj.add(
+          instance('tower' + t.kind + ':' + t.rank + (t.path ?? ''), () =>
+            towerModel(t.kind, t.rank, t.path),
+          ),
+        )
         glow(obj, 0xffb117, 2, 0, 0.88, 0)
         this.batteries.set(t, obj)
         this.renderer.shadowMap.needsUpdate = true
       }
-      obj.rotation.y = t.angle
+      const head = obj.children[0].children[0]
+      head.rotation.y = t.path === 'Maelstrom' ? this.time * 1.65 : t.angle
+      const kick = clamp(1 - (g.time - (obj.userData.fired ?? -1)) / 0.24)
+      const offset = t.kind === 2 ? 0 : -kick * kick * (t.kind === 0 ? 0.16 : 0.075)
+      head.position.set(Math.sin(t.angle) * offset, 0, Math.cos(t.angle) * offset)
+      head.scale.y = 1 - kick * 0.09
       obj.children[1].visible = t.charged && g.phase === 'fight'
     }
     for (const [e, obj] of this.units)
       if (!g.enemies.includes(e)) {
         this.scene.remove(obj)
-        const [, bar, flash] = obj.children
-        for (const m of bar.children)
-          if (m instanceof T.Mesh) {
-            m.geometry.dispose()
-            if (m.material !== danger) m.material.dispose()
-          }
+        if (e.d > 0 && e.hp <= 0) this.attacks.splash(e, g.time, crewScale[e.kind])
+        const flash = obj.children[2]
         ;(flash as T.Sprite).material.dispose()
         this.units.delete(e)
       }
@@ -307,76 +380,73 @@ export class View {
       if (!obj) {
         obj = group(this.scene)
         const body = instance('enemy' + e.kind, () => enemyModel(e.kind))
-        body.castShadow = false
         obj.add(body)
-        const bar = group(obj, 0, [1, 0.89, 1.27, 2.16][e.kind], 0)
-        const width = e.kind === 3 ? 1.55 : 0.73
-        box(bar, plain(0x172331), 0, 0, 0, width + 0.06, 0.14, 0.023)
-        box(bar, danger, 0, 0, 0.02, width, 0.081, 0.02)
-        glow(obj, 0xff942c, 1.16, 0, 0.45, 0)
+        const scale = crewScale[e.kind]
+        const bar = group(obj, 0, [1.17, 1.04, 1.51, 2.63][e.kind], 0)
+        const width = 0.69 * scale
+        part(bar, barShape, barBack, 0, 0, 0).scale.set(width + 0.056, 0.122, 0.018)
+        part(bar, barShape, danger, 0, 0, 0.015).scale.set(width, 0.069, 0.015)
+        glow(obj, 0xff942c, 1.16 * scale, 0, 0.45 * scale, 0)
+        const contact = shadow.clone()
+        contact.scale.setScalar(scale)
+        obj.add(contact)
         this.units.set(e, obj)
       }
-      obj.position.copy(pointAt(e, 0.044))
+      obj.position.copy(this.pointAt(e, 0.044))
       const [body, bar, flash] = obj.children
       flash.visible = e.hit > 0
-      const next = roads[e.road].at(e.d - 0.12)
+      const next = this.island.roads[e.road].at(e.d - 0.12)
       body.rotation.y = Math.atan2(next.x - e.x, next.z - e.z)
-      body.position.y = 0.08 * Math.abs(Math.sin(e.d * 6))
+      const stride = Math.sin((e.d * 7) / crewScale[e.kind])
+      body.rotation.order = 'YXZ'
+      body.rotation.z = stride * 0.073
+      body.rotation.x = e.kind === 1 ? 0.195 : 0.023
+      body.position.y = 0.047 * Math.abs(stride)
+      body.children[0].rotation.x = stride * 0.68
+      body.children[1].rotation.x = -stride * 0.68
       bar.quaternion.copy(this.camera.quaternion)
-      bar.children[1].scale.x = Math.max(0, e.hp / e.max)
+      const health = bar.children[1] as T.Mesh
+      const width = bar.children[0].scale.x - 0.056
+      health.scale.x = width * clamp(e.hp / e.max)
+      health.position.x = (health.scale.x - width) / 2
+      health.material = e.slow > 0 || (e.snare ?? 0) > 0 ? chilled : danger
     }
   }
   shot(shot: Shot) {
-    const root = group(this.scene)
-    let from = v(sites[shot.site], siteHeight(shot.site) + 1.17)
-    const color = [0xffac42, 0xfff1c2, 0x75efff][shot.kind]
-    for (const p of shot.targets) {
-      const to = pointAt(p, 0.37)
-      const points = [from]
-      if (shot.kind === 2)
-        for (let i = 1; i < 8; i++)
-          points.push(
-            from
-              .clone()
-              .lerp(to, i / 8)
-              .add(new T.Vector3((Math.random() - 0.5) * 0.32, Math.random() * 0.35, Math.random() * 0.22)),
-          )
-      points.push(to)
-      const line = new T.CatmullRomCurve3(points)
-      part(root, new T.TubeGeometry(line, 12, shot.charged ? 0.055 : 0.03, 4, false), plain(color), 0, 0, 0)
-      glow(root, color, shot.charged ? 2.74 : 1.64, to.x, to.y, to.z)
-      from = to
-    }
-    const duration = shot.kind === 2 ? 0.26 : 0.17
-    this.effects.push({ root, duration, life: duration })
+    const site = this.island.sites[shot.site]
+    const target = shot.targets[0]
+    const forward = new T.Vector3(target.x - site.x, 0, target.z - site.z).normalize()
+    const side = new T.Vector3(forward.z, 0, -forward.x)
+    const tip =
+      shot.path === 'Bombard' ? [0.57, 1.28] : shot.path === 'Hullbreaker' ? [1.08, 0.85] : [0.73, 0.95]
+    const [reach, height] = shot.kind === 0 ? tip : shot.kind === 1 ? [0.81, 0.91] : [0, 1.35]
+    const muzzle = v(site, siteHeight(site) + 0.255 + height).addScaledVector(forward, reach)
+    if (shot.kind === 1) muzzle.addScaledVector(side, shot.barrel * 0.21)
+    for (const [t, obj] of this.batteries) if (t.site === shot.site) obj.userData.fired = shot.fired
+    this.attacks.launch(shot, muzzle, side)
   }
   draw(g: Game, dt: number, rangeSite: number, rangeKind: number) {
+    const { sites } = this.island
     this.time += dt
     this.frame(g)
+    this.animateLight(this.time)
     this.updateUnits(g)
-    this.effects = this.effects.filter((f) => {
-      f.life -= dt
-      if (f.life <= 0) {
-        this.scene.remove(f.root)
-        for (const m of f.root.children) {
-          if (m instanceof T.Mesh) m.geometry.dispose()
-          if (m instanceof T.Mesh || m instanceof T.Sprite) m.material.dispose()
-        }
-        return false
-      }
-      for (const m of f.root.children) if (m instanceof T.Sprite) m.material.opacity = f.life / f.duration
-      return true
-    })
+    this.attacks.draw(this, g.time)
     this.ring.visible = rangeSite >= 0 && rangeKind >= 0
+    this.preview.visible = this.ring.visible && g.phase === 'plan' && g.free(rangeSite)
+    if (this.preview.visible) {
+      this.preview.position.copy(v(sites[rangeSite], siteHeight(sites[rangeSite]) + 0.29))
+      this.preview.children.forEach((m, i) => (m.visible = i === rangeKind))
+    }
     if (this.ring.visible) {
-      this.ring.position.copy(v(sites[rangeSite], siteHeight(rangeSite) + 0.18))
+      this.ring.position.copy(v(sites[rangeSite], siteHeight(sites[rangeSite]) + 0.18))
       this.ring.scale.setScalar(g.range(rangeKind, rangeSite))
     }
     this.markers.forEach((path, i) => {
-      path.visible = g.phase === 'plan' && (!i || g.level >= 2)
+      path.visible = g.phase === 'plan' && (!i || g.level >= g.secondLanding)
       if (!path.visible) return
       for (const m of path.children) {
-        m.visible = m.userData.d < roads[i].ends[g.level].d - 0.59
+        m.visible = m.userData.d < this.island.roads[i].ends[g.level].d - 0.59
         m.scale.setScalar(0.75 + 0.24 * Math.sin(this.time * 3 + m.userData.d * 1.31))
       }
     })
@@ -385,17 +455,19 @@ export class View {
       const r = 8.87 + (i % 3) * 0.59
       bird.position.set(r * Math.cos(a), 2.66 + 0.32 * Math.sin(i * 4 + this.time), r * Math.sin(a) * 0.88)
       bird.rotation.y = -a
-      bird.children[0].rotation.z = -0.32 * Math.sin(this.time * 5 + i)
+      const flap = 0.36 * Math.sin(this.time * 5 + i) * clamp(1.44 * Math.sin(0.93 * this.time + i))
+      bird.children[0].rotation.z = -0.085 - flap
       bird.children[1].rotation.z = -bird.children[0].rotation.z
     })
-    if (this.backdrop) this.cacheScenery()
+    if (this.backdrop) this.cacheScenery(g.phase === 'discovery')
     this.renderer.render(this.scene, this.camera)
   }
   // On software WebGL, reuse a full-resolution landscape while actors move.
   // A new camera or tide invalidates the landscape, independent of simulation speed.
-  cacheScenery() {
+  cacheScenery(closeUp: boolean) {
     const canvas = this.backdrop!
     const key = [
+      closeUp,
       this.width,
       this.height,
       this.heading,

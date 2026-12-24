@@ -1,0 +1,28 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://game/coast.gd" id="1"]
+
+[node name="DrownedCoast" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Camera" type="Camera3D" parent="."]
+projection = 1
+size = 13.55
+current = true
+near = 0.1
+far = 125.0
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-54, -48, 0)
+light_color = Color(1,0.93,0.82,1)
+light_energy = 0.48
+shadow_enabled = true
+shadow_opacity = 0.52
+directional_shadow_mode = 0
+directional_shadow_max_distance = 75.0
+
+[node name="Island" type="Node3D" parent="."]
+
+[node name="Actors" type="Node3D" parent="."]
+
+[node name="Interface" type="CanvasLayer" parent="."]

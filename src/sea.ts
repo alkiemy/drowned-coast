@@ -1,10 +1,10 @@
 import * as T from 'three'
 import type { Reef } from './land.ts'
-import { clamp, ground } from './island.ts'
+import { clamp, type Terrain } from './island.ts'
 
 // Two height channels let waves break on the rocks as well as the terrain.
 // The second is a wider footprint for the shallow-water color.
-function coast(reefs: Reef[]) {
+function coast(reefs: Reef[], ground: Terrain) {
   const n = 512,
     span = 44,
     step = span / n
@@ -35,9 +35,9 @@ function coast(reefs: Reef[]) {
   map.needsUpdate = true
   return map
 }
-export function makeSea(reefs: Reef[]) {
+export function makeSea(reefs: Reef[], ground: Terrain) {
   const mat = new T.ShaderMaterial({
-    uniforms: { heightMap: { value: coast(reefs) }, time: { value: 0 } },
+    uniforms: { heightMap: { value: coast(reefs, ground) }, time: { value: 0 } },
     transparent: true,
     vertexShader: `
       varying vec3 world;
@@ -79,9 +79,17 @@ export function makeSea(reefs: Reef[]) {
         float foam=1.-smoothstep(.058,.153,depth+.16*sin(3.*t+n*6.)+.14*(f-.5));
         col=mix(col,vec3(.42,.97,.94),surf*.72);
         col=mix(col,vec3(.76,1.,.99),foam*.88);
+        // Wind breaks a second, thinner line of foam over the shelf.
+        float lip=depth+.075*sin(4.*t+7.*n)+.068*(f-.5);
+        float lace=1.-smoothstep(.017,.072,abs(lip-.264));
+        float crest=smoothstep(.26,.65,swell+.3*f-.18);
+        col=mix(col,vec3(.79,1.,.978),.7*lace*crest);
+        col+=vec3(.007,.044,.054)*(smoothstep(.54,.68,swell)-.5);
         float ripples=noise(p*vec2(1.05,10.)+vec2(.48*t,-t)+swell*.45);
         col+=vec3(.122,.272,.313)*smoothstep(.757,.849,ripples)*(.25+.53*swell);
         col+=vec3(.67,.78,.88)*smoothstep(.904,.99,ripples)*(.37+.64*n);
+        float glint=smoothstep(.834,.923,ripples)*smoothstep(.41,.82,n);
+        col=mix(col,vec3(1.,.99,.794),glint);
         gl_FragColor=vec4(col,mix(.84,1.,clamp(depth*.75+foam+1.-shoal,0.,1.)));
       }`,
   })

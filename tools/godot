@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+engine=${GODOT_BIN:-godot}
+if ! "$engine" --version 2>/dev/null | grep -q '^4\.8\.'; then
+  engine="$root/.tools/Godot_v4.8-stable_linux.x86_64"
+  if [ ! -x "$engine" ]; then
+    mkdir -p "$root/.tools"
+    zip="$root/.tools/godot.zip"
+    curl --fail --location --retry 3 'https://downloads.godotengine.org/?version=4.8&flavor=stable&slug=linux.x86_64.zip&platform=linux.64' -o "$zip"
+    echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  $zip" | sha256sum -c -
+    unzip -oq "$zip" -d "$root/.tools"
+  fi
+fi
+if [ -z "${XDG_DATA_HOME:-}" ]; then export XDG_DATA_HOME="$root/.tools/data"; fi
+if [ -z "${XDG_CONFIG_HOME:-}" ]; then export XDG_CONFIG_HOME="$root/.tools/config"; fi
+if [ -z "${XDG_CACHE_HOME:-}" ]; then export XDG_CACHE_HOME="$root/.tools/cache"; fi
+exec "$engine" --path "$root/godot" "$@"

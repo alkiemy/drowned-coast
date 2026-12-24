@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "drowned-coast-blender": {
+      "command": "uv",
+      "args": ["run", "--cache-dir", ".tools/uv-cache", "--script", "tools/blender/server.py"]
+    }
+  }
+}

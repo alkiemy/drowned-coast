@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="162" height="162">
+  <filter id="pulp">
+    <feTurbulence baseFrequency=".48" type="fractalNoise" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix values="0 0 0 0 .18 0 0 0 0 .08 0 0 0 0 .04 2.2 0 0 0 -.98"/>
+  </filter>
+  <path filter="url(#pulp)" opacity=".29" d="M0 0h162v162H0z"/>
+</svg>

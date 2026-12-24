@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Drowned Coast</string>
+    <string name="title_activity_main">Drowned Coast</string>
+    <string name="package_name">com.alkiemy.drownedcoast</string>
+    <string name="custom_url_scheme">com.alkiemy.drownedcoast</string>
+</resources>
