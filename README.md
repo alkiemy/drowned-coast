@@ -2,6 +2,8 @@
 
 Hold the lighthouse through five waves as the sea retreats. [Game design and milestones](GAME_DESIGN.md)
 
+![A Storm Rod chains lightning across the landing on Ember Cay](docs/ember-cay.png)
+
 ## Godot 4.8
 
 Download the Android APK, Linux game or source from [GitHub Releases](https://github.com/alkiemy/drowned-coast/releases). Android files ending in `-test.apk` use a temporary signing key. See [release instructions](GODOT.md#github-releases) for the automated build and signing options.
